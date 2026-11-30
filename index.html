@@ -339,6 +339,7 @@ body.mode-admin .bandeau-admin{display:block}
       <a href="https://fidal-apps.vercel.app/" target="_blank" rel="noopener">Sur téléphone</a>
       <span class="qui" id="qui"></span>
       <button type="button" id="changer-mdp" hidden>Mot de passe</button>
+      <button type="button" id="activer-double" hidden>Code téléphone</button>
       <button type="button" id="deconnexion" hidden>Se déconnecter</button>
     </nav>
   </div>
@@ -1601,6 +1602,7 @@ function poserPersonne(){
   const p = session && session.personne;
   document.getElementById("qui").textContent = p ? [p.prenom, p.nom].filter(Boolean).join(" ") : "";
   document.getElementById("deconnexion").hidden = document.getElementById("changer-mdp").hidden = !session;
+  document.getElementById("activer-double").hidden = !(session && doubleEtat && !doubleEtat.actif);
 }
 function entrer(){
   porte.classList.remove("ouvert");
@@ -1628,15 +1630,66 @@ pForme.addEventListener("submit", async e=>{
   pValider.disabled = false;
 });
 
+
+/* ==================================================================
+   30/11/2026 — DOUBLE AUTHENTIFICATION (décidée par JFD le 27/11 : un code d'application de téléphone, tenu dans CARNET)
+   Après le mot de passe, CARNET demande le code à six chiffres, sauf sur un poste déjà reconnu (trente jours).
+   Inscription : code à scanner dans l'application (Google Authenticator, Microsoft Authenticator…), premier code,
+   puis huit codes de secours affichés une seule fois. Proposée tant que l'étude ne l'exige pas ; imposée ensuite.
+   ================================================================== */
+const CLE_POSTE = "plateforme-poste";
+var doubleEtat = null;   /* { actif, exigee } tel que CARNET l'a donné */
+const lirePoste = () => { try{ return localStorage.getItem(CLE_POSTE) || ""; }catch(e){ return ""; } };
+function garderPoste(p){ if(p){ try{ localStorage.setItem(CLE_POSTE, p); }catch(e){} } }
+async function connecter(identifiant, mdp, code){
+  const d = await carnet("p_connexion", Object.assign({identifiant, mdp, deux_facteurs: true, poste: lirePoste()}, {}, code ? {code} : {}));
+  if(d.code_demande){ ecranCode(identifiant, mdp); return; }
+  garderPoste(d.poste); if(d.double) doubleEtat = d.double;
+  retenirSession(d);
+  if(d.provisoire){ mdpSaisi = mdp; ecranChanger(true); return; }
+  suiteConnexion();
+}
+function suiteConnexion(){ if(doubleEtat && doubleEtat.exigee && !doubleEtat.actif) ecranInscription(true); else entrer(); }
+function ecranCode(identifiant, mdp){
+  ecranPorte({titre:"Code du téléphone", texte:"Saisissez le code à six chiffres affiché par votre application d’authentification. Ce poste sera ensuite reconnu pendant trente jours. Sans téléphone, un code de secours fonctionne aussi.",
+    champs: champ("p-code", "Code", "text", "", "one-time-code"), bouton:"Valider", lien:"Retour", surLien: ()=> ecranConnexion("", identifiant),
+    valider: async ()=>{ await connecter(identifiant, mdp, document.getElementById("p-code").value); }});
+  const z = document.getElementById("p-code"); if(z) z.setAttribute("inputmode", "numeric");
+}
+let qrPromesse = null;
+function chargerQr(){
+  if(window.QRCode) return Promise.resolve();
+  if(!qrPromesse) qrPromesse = new Promise((ok, ko)=>{ const sc = document.createElement("script"); sc.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"; sc.onload = ok; sc.onerror = ko; document.head.appendChild(sc); });
+  return qrPromesse;
+}
+async function ecranInscription(impose){
+  let d;
+  try{ d = await carnet("p_double_init", {jeton: session && session.jeton}); }
+  catch(err){ ecranPorte({titre:"Double authentification", texte: err.code ? err.message : "CARNET ne répond pas. Réessayez plus tard.", lien:"Retour", surLien: entrer}); return; }
+  const groupes = d.secret.match(/.{1,4}/g).join(" ");
+  ecranPorte({titre:"Activer le code du téléphone",
+    texte: (impose ? "L’étude demande désormais un code de téléphone en plus du mot de passe. " : "") + "Dans votre application d’authentification (Google Authenticator, Microsoft Authenticator…), ajoutez un compte en scannant ce code ou en saisissant la clé, puis tapez le code à six chiffres affiché.",
+    champs: '<div id="p-qr" style="background:#fff;padding:10px;border-radius:10px;width:max-content;margin:6px 0"></div><p style="font-family:ui-monospace,Consolas,monospace;font-size:14px;letter-spacing:1px;margin:4px 0;word-break:break-all">' + groupes + "</p>" + champ("p-code1", "Code à six chiffres", "text", "", "one-time-code"),
+    bouton:"Activer", lien: impose ? "Se déconnecter" : "Plus tard", surLien: impose ? ()=>{ oublierSession(); poserPersonne(); ecranConnexion(); } : entrer,
+    valider: async ()=>{
+      const r = await carnet("p_double_valider", {jeton: session && session.jeton, code: document.getElementById("p-code1").value});
+      garderPoste(r.poste); doubleEtat = r.double; poserPersonne();
+      ecranPorte({titre:"Codes de secours", texte:"Notez ces huit codes et rangez-les à part : chacun permet une seule connexion si le téléphone est perdu ou indisponible. Ils ne seront plus affichés.",
+        champs:'<p style="font-family:ui-monospace,Consolas,monospace;font-size:15px;line-height:1.9;margin:6px 0">' + r.secours.join("<br>") + "</p>", bouton:"J’ai noté mes codes", valider: async ()=> entrer()});
+    }});
+  const z = document.getElementById("p-code1"); if(z) z.setAttribute("inputmode", "numeric");
+  try{ await chargerQr(); const q = document.getElementById("p-qr"); if(q && window.QRCode) new QRCode(q, {text: d.uri, width: 168, height: 168, correctLevel: QRCode.CorrectLevel.M}); }catch(e){}
+}
+
+document.getElementById("activer-double").addEventListener("click", ()=> ecranInscription(false));
+
 function ecranConnexion(message, identifiant){
   ecranPorte({titre:"Connexion", texte: message || "Saisissez votre identifiant (vos initiales) et le mot de passe reçu par courriel.",
     champs: champ("p-id","Identifiant","text", identifiant, "username") + champ("p-mdp","Mot de passe","password","", "current-password"),
     bouton:"Se connecter", lien:"Mot de passe oublié", surLien: ()=> ecranOubli(document.getElementById("p-id").value),
     valider: async ()=>{
       const mdp = document.getElementById("p-mdp").value;
-      const d = await carnet("p_connexion", {identifiant: document.getElementById("p-id").value, mdp});
-      retenirSession(d);
-      if(d.provisoire){ mdpSaisi = mdp; ecranChanger(true); } else entrer();
+      await connecter(document.getElementById("p-id").value, mdp);   /* 30/11/2026 : étape du code de téléphone */
     }});
 }
 function ecranChanger(impose){
@@ -1651,7 +1704,7 @@ function ecranChanger(impose){
       const neuf = document.getElementById("p-neuf").value;
       if(neuf !== document.getElementById("p-neuf2").value){ const e = new Error("Les deux saisies ne sont pas identiques."); e.code = 400; throw e; }
       const d = await carnet("p_changer", {jeton: session.jeton, ancien: impose ? mdpSaisi : document.getElementById("p-ancien").value, nouveau: neuf});
-      mdpSaisi = ""; retenirSession(d); entrer();
+      mdpSaisi = ""; retenirSession(d); suiteConnexion();
     }});
 }
 function ecranOubli(identifiant){
@@ -1702,7 +1755,8 @@ async function relireDroits(){
     derniereLecture = Date.now();
     if(d.provisoire){ oublierSession(); poserPersonne(); ecranConnexion("Votre mot de passe est provisoire : reconnectez-vous pour le remplacer."); return; }
     const avant = JSON.stringify(droits);
-    retenirSession(d); poserPersonne();
+    retenirSession(d); if(d.double) doubleEtat = d.double; poserPersonne();
+    if(doubleEtat && doubleEtat.exigee && !doubleEtat.actif){ ecranInscription(true); return; }   /* 30/11/2026 */
     if(avant !== JSON.stringify(droits) || porte.classList.contains("ouvert")) entrer();
   }catch(err){
     if(err.code === 401){ oublierSession(); poserPersonne(); construire(); ecranConnexion("Votre connexion a expiré : reconnectez-vous."); }
