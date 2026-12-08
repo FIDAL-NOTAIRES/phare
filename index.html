@@ -210,6 +210,17 @@ footer p{margin:0}
 .porte label{display:block;font-size:12px;color:var(--gris);margin:0 0 4px}
 .porte .lien{background:none;border:0;padding:0;font:inherit;font-size:13px;color:var(--cyan);cursor:pointer;text-decoration:underline}
 .porte .boutons{align-items:center;justify-content:space-between}
+/* 08/12/2026 — écran de fermeture (plage 8 h - 19 h) et demandes d'accès d'urgence à trancher */
+.porte .boite.fermee h3{font-size:26px;color:var(--jaune);margin-bottom:10px}
+.porte .boite.fermee #porte-texte{font-size:15px;color:var(--texte)}
+.porte textarea{width:100%;min-height:70px;padding:10px 13px;font:inherit;font-size:14px;color:var(--texte);background:rgba(255,255,255,.07);border:1px solid var(--bord);border-radius:6px;outline:none;margin-bottom:10px;resize:vertical}
+#urgences{position:fixed;right:16px;bottom:16px;z-index:55;width:min(380px,calc(100% - 32px));background:var(--ardoise);border:1px solid var(--jaune);border-radius:10px;padding:14px 16px;box-shadow:0 18px 40px rgba(0,0,0,.5);font-size:13px}
+#urgences[hidden]{display:none}
+#urgences h4{margin:0 0 8px;font-size:13px;color:var(--jaune);font-weight:600}
+#urgences .u{border-top:1px solid var(--bord);padding:8px 0 4px}
+#urgences .u p{margin:2px 0 6px;color:var(--gris)}
+#urgences button{font:inherit;font-size:12.5px;padding:5px 12px;border-radius:5px;cursor:pointer;margin-right:6px;border:1px solid var(--bord);background:none;color:var(--texte)}
+#urgences button.oui{background:var(--jaune);border-color:var(--jaune);color:#1B2A3A;font-weight:600}
 .raccourcis .qui{color:var(--texte);padding:7px 6px 7px 12px;white-space:nowrap;font-size:13px;align-self:center}
 .raccourcis button{background:none;cursor:pointer;color:#A8BBCB;padding:7px 12px;border-radius:2px;border:1px solid transparent;white-space:nowrap;
   font:600 11px/1.5 ui-monospace,'Cascadia Mono','Segoe UI Mono',Menlo,monospace;letter-spacing:.14em;text-transform:uppercase}
@@ -412,6 +423,8 @@ body.mode-admin .bandeau-admin{display:block}
     </form>
   </div>
 </div>
+
+<aside id="urgences" hidden aria-live="polite"></aside>
 
 <div class="voile" id="voile-attente" role="dialog" aria-modal="true" aria-labelledby="attente-titre">
   <div class="boite">
@@ -1585,7 +1598,7 @@ document.addEventListener("click", (ev)=>{
 async function carnet(action, corps){
   const r = await fetch(CARNET, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(Object.assign({action}, corps || {}))});
   const d = await r.json().catch(()=>({}));
-  if(!r.ok){ const e = new Error(d.erreur || ("Erreur " + r.status)); e.code = r.status; throw e; }
+  if(!r.ok){ const e = new Error(d.erreur || ("Erreur " + r.status)); e.code = r.status; e.donnees = d; throw e; }   /* 08/12/2026 : d.ferme, d.urgence, d.poste */
   return d;
 }
 function retenirSession(d){
@@ -1611,8 +1624,8 @@ function entrer(){
 function champ(id, libelle, type, valeur, completer){
   return `<label for="${id}">${libelle}</label><input id="${id}" type="${type}" value="${echap(valeur || "")}" autocomplete="${completer}" autocapitalize="none" spellcheck="false">`;
 }
-function ecranPorte({titre, texte, champs, bouton, lien, surLien, valider}){
-  porte.classList.add("ouvert");
+function ecranPorte({titre, texte, champs, bouton, lien, surLien, valider, fermee}){
+  porte.classList.add("ouvert"); pForme.classList.toggle("fermee", !!fermee);   /* 08/12/2026 : écran de fermeture */
   pTitre.textContent = titre; pTexte.textContent = texte || ""; pTexte.hidden = !texte;
   pChamps.innerHTML = champs || ""; pErreur.textContent = "";
   pValider.hidden = !bouton; pValider.textContent = bouton || ""; pValider.disabled = false;
@@ -1641,19 +1654,24 @@ const CLE_POSTE = "plateforme-poste";
 var doubleEtat = null;   /* { actif, exigee } tel que CARNET l'a donné */
 const lirePoste = () => { try{ return localStorage.getItem(CLE_POSTE) || ""; }catch(e){ return ""; } };
 function garderPoste(p){ if(p){ try{ localStorage.setItem(CLE_POSTE, p); }catch(e){} } }
-async function connecter(identifiant, mdp, code){
-  const d = await carnet("p_connexion", Object.assign({identifiant, mdp, deux_facteurs: true, poste: lirePoste()}, {}, code ? {code} : {}));
-  if(d.code_demande){ ecranCode(identifiant, mdp); return; }
+async function connecter(identifiant, mdp, code, urgence){
+  let d;
+  try{ d = await carnet("p_connexion", Object.assign({identifiant, mdp, deux_facteurs: true, poste: lirePoste()}, code ? {code} : {}, urgence ? {urgence: true, motif: urgence.motif} : {})); }
+  catch(err){   /* 08/12/2026 : hors plage, l'écran de fermeture */
+    if(err.code === 423 && err.donnees && err.donnees.ferme){ garderPoste(err.donnees.poste); ecranFermeture(err.donnees, identifiant, mdp); return; }
+    throw err;
+  }
+  if(d.code_demande){ ecranCode(identifiant, mdp, urgence); return; }
   garderPoste(d.poste); if(d.double) doubleEtat = d.double;
   retenirSession(d);
   if(d.provisoire){ mdpSaisi = mdp; ecranChanger(true); return; }
   suiteConnexion();
 }
 function suiteConnexion(){ if(doubleEtat && doubleEtat.exigee && !doubleEtat.actif) ecranInscription(true); else entrer(); }
-function ecranCode(identifiant, mdp){
+function ecranCode(identifiant, mdp, urgence){
   ecranPorte({titre:"Code du téléphone", texte:"Saisissez le code à six chiffres affiché par votre application d’authentification. Ce poste sera ensuite reconnu pendant trente jours. Sans téléphone, un code de secours fonctionne aussi.",
     champs: champ("p-code", "Code", "text", "", "one-time-code"), bouton:"Valider", lien:"Retour", surLien: ()=> ecranConnexion("", identifiant),
-    valider: async ()=>{ await connecter(identifiant, mdp, document.getElementById("p-code").value); }});
+    valider: async ()=>{ await connecter(identifiant, mdp, document.getElementById("p-code").value, urgence); }});
   const z = document.getElementById("p-code"); if(z) z.setAttribute("inputmode", "numeric");
 }
 let qrPromesse = null;
@@ -1719,6 +1737,55 @@ function ecranOubli(identifiant){
         lien:"Retour à la connexion", surLien: ()=> ecranConnexion("", id)});
     }});
 }
+/* ==================================================================
+   08/12/2026 — PLAGE D'ACCÈS (arbitrages de JFD du 08/12/2026) : les outils s'ouvrent de 8 h à 19 h, les jours ouvrés,
+   et la connexion se refait chaque matin. Hors plage, CARNET répond 423 avec l'écran à montrer (« La soirée est à vous… »,
+   « Le week-end est à vous… », un message propre à chaque jour férié) ; le bouton « Demander un accès d'urgence » ouvre une
+   heure d'office la première fois de la semaine (jour ouvré), sinon la demande attend l'accord de JFD.
+   ================================================================== */
+function ecranFermeture(d, identifiant, mdp){
+  const f = d.ferme || {}, u = d.urgence;
+  if(u && (u.attente || u.indisponible)){
+    ecranPorte({fermee: true, titre: f.titre || "L’étude est fermée.", texte: u.message,
+      bouton: u.attente ? "Me connecter (après l’accord)" : "", lien: "Retour à la connexion", surLien: ()=> ecranConnexion("", identifiant),
+      valider: async ()=>{ await connecter(identifiant, mdp); }});
+    return;
+  }
+  ecranPorte({fermee: true, titre: f.titre || "L’étude est fermée.", texte: f.texte || "",
+    bouton: f.urgence === false ? "" : "Demander un accès d’urgence", lien: "Retour à la connexion", surLien: ()=> ecranConnexion("", identifiant),
+    valider: async ()=> ecranUrgence(identifiant, mdp)});
+}
+function ecranUrgence(identifiant, mdp){
+  const connu = !!(identifiant && mdp);
+  ecranPorte({titre: "Accès d’urgence", texte: "La première demande de la semaine, un jour ouvré, ouvre une heure d’accès tout de suite. Les suivantes, et celles du week-end ou d’un jour férié, sont transmises à Jean-François Dumetz.",
+    champs: (connu ? "" : champ("p-id", "Identifiant", "text", identifiant, "username") + champ("p-mdp", "Mot de passe", "password", "", "current-password")) +
+      '<label for="p-motif">Motif de l’urgence</label><textarea id="p-motif" maxlength="300" placeholder="Signature demain matin, pièce attendue par le client…"></textarea>',
+    bouton: "Envoyer la demande", lien: "Retour", surLien: ()=> ecranConnexion("", identifiant),
+    valider: async ()=>{
+      const id = connu ? identifiant : document.getElementById("p-id").value.trim(), m = connu ? mdp : document.getElementById("p-mdp").value;
+      const motif = document.getElementById("p-motif").value.trim();
+      if(!motif){ const e = new Error("Indiquez en quelques mots le motif de l’urgence."); e.code = 400; throw e; }
+      await connecter(id, m, "", {motif});
+    }});
+  const z = document.getElementById(connu ? "p-motif" : (identifiant ? "p-mdp" : "p-id")); if(z) z.focus();
+}
+/* l'administrateur général tranche les demandes d'accès d'urgence (CARNET les donne avec p_moi) */
+function poserUrgences(liste){
+  const z = document.getElementById("urgences");
+  if(!Array.isArray(liste) || !liste.length){ z.hidden = true; z.innerHTML = ""; return; }
+  z.innerHTML = "<h4>Demande" + (liste.length > 1 ? "s" : "") + " d’accès d’urgence</h4>" + liste.map(u =>
+    `<div class="u" data-id="${u.id}"><b>${echap(u.personne)}</b> — ${echap(new Date(u.le).toLocaleString("fr-FR", {weekday: "long", hour: "2-digit", minute: "2-digit"}))}<p>${echap(u.motif || "sans motif")}</p>` +
+    `<button type="button" class="oui" data-d="accorder">Accorder une heure</button><button type="button" data-d="refuser">Refuser</button></div>`).join("");
+  z.hidden = false;
+}
+document.getElementById("urgences").addEventListener("click", async e=>{
+  const b = e.target.closest("button[data-d]"); if(!b || !session) return;
+  const bloc = b.closest(".u"); bloc.querySelectorAll("button").forEach(x => x.disabled = true);
+  try{ await carnet("p_urgence_decider", {jeton: session.jeton, id: Number(bloc.dataset.id), decision: b.dataset.d});
+       bloc.textContent = b.dataset.d === "accorder" ? "Accès accordé pour une heure." : "Demande refusée."; setTimeout(()=> relireDroits(), 2500); }
+  catch(err){ bloc.querySelectorAll("button").forEach(x => x.disabled = false); const p = bloc.querySelector("p"); if(p) p.textContent = err.message; }
+});
+
 const courrielVers = (adresse, objet, corps) => "mailto:" + adresse + "?subject=" + encodeURIComponent(objet) + "&body=" + encodeURIComponent(corps);
 
 /* un outil non ouvert : la boîte dit « en attente » et prépare la demande */
@@ -1755,11 +1822,14 @@ async function relireDroits(){
     derniereLecture = Date.now();
     if(d.provisoire){ oublierSession(); poserPersonne(); ecranConnexion("Votre mot de passe est provisoire : reconnectez-vous pour le remplacer."); return; }
     const avant = JSON.stringify(droits);
-    retenirSession(d); if(d.double) doubleEtat = d.double; poserPersonne();
+    retenirSession(d); if(d.double) doubleEtat = d.double; poserPersonne(); poserUrgences(d.urgences);
     if(doubleEtat && doubleEtat.exigee && !doubleEtat.actif){ ecranInscription(true); return; }   /* 30/11/2026 */
     if(avant !== JSON.stringify(droits) || porte.classList.contains("ouvert")) entrer();
   }catch(err){
-    if(err.code === 401){ oublierSession(); poserPersonne(); construire(); ecranConnexion("Votre connexion a expiré : reconnectez-vous."); }
+    if(err.code === 401){ oublierSession(); poserPersonne(); construire(); poserUrgences(null); ecranConnexion(err.message || "Votre connexion a expiré : reconnectez-vous."); }
+    else if(err.code === 423 && err.donnees && err.donnees.ferme){   /* 08/12/2026 : l'étude est fermée */
+      oublierSession(); poserPersonne(); construire(); poserUrgences(null); ecranFermeture(err.donnees, "", "");
+    }
     else if(Date.now() - droitsLe > REPLI_MS){                /* CARNET injoignable depuis plus de sept jours : plus aucun accès sur le poste */
       droits = {}; construire();
       ecranPorte({titre:"Accès non vérifiés", texte:"CARNET ne répond pas et vos accès n’ont pas pu être vérifiés depuis plus de sept jours. Réessayez un peu plus tard ; si la panne dure, prévenez Jean-François Dumetz.",
@@ -1771,6 +1841,8 @@ async function relireDroits(){
 document.addEventListener("visibilitychange", ()=>{
   if(!document.hidden && session && !porte.classList.contains("ouvert") && Date.now() - derniereLecture > 5*60*1000) relireDroits();
 });
+/* 08/12/2026 : à 19 h, la page restée ouverte se ferme d'elle-même (relecture toutes les dix minutes) */
+setInterval(()=>{ if(session && !porte.classList.contains("ouvert")) relireDroits(); }, 10*60*1000);
 function ouvrirSession(){
   try{
     session = JSON.parse(localStorage.getItem(CLE_SESSION) || "null");
