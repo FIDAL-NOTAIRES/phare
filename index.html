@@ -1618,8 +1618,39 @@ function poserPersonne(){
   document.getElementById("activer-double").hidden = !(session && doubleEtat && !doubleEtat.actif);
 }
 function entrer(){
+  if(allerRetour()) return;   /* 08/12/2026 : connexion unique, l'outil qui l'a demandée la reçoit */
   porte.classList.remove("ouvert");
   poserPersonne(); construire();
+}
+/* ==================================================================
+   08/12/2026 — CONNEXION UNIQUE (arbitrage de JFD du 08/12/2026 : se connecter une fois par jour, pas une fois par outil)
+   Un outil sans connexion valable envoie ici avec « ?retour=<son adresse> » ; une fois la personne connectée (ou sa
+   connexion du jour vérifiée), PLATEFORME la renvoie aussitôt vers l'outil avec « #acces=<jeton> ». Seules les adresses
+   des outils de l'étude sont acceptées (liste fermée), pour que la connexion ne parte jamais ailleurs.
+   ================================================================== */
+const CLE_RETOUR = "phare-retour";
+const RETOURS_AUTORISES = ["vitis-pi.vercel.app", "commente.vercel.app", "assistant-ebon-phi.vercel.app", "suivi-pi-orcin.vercel.app",
+  "connexion-omega.vercel.app", "argosadmin-two.vercel.app"];
+function retourValable(u){
+  try{ const a = new URL(u);
+    if(a.protocol !== "https:" || a.username || a.password) return false;
+    return RETOURS_AUTORISES.includes(a.host) || OUTILS.some(o => { try{ return o.url && new URL(o.url).host === a.host; }catch(e){ return false; } });
+  }catch(e){ return false; }
+}
+(function lireRetour(){
+  let r = null;
+  try{ r = new URLSearchParams(location.search).get("retour"); }catch(e){}
+  if(!r) return;
+  if(retourValable(r)){ try{ sessionStorage.setItem(CLE_RETOUR, r); }catch(e){} }
+  try{ history.replaceState(null, "", location.pathname + location.hash); }catch(e){}
+})();
+function retourEnAttente(){ try{ return sessionStorage.getItem(CLE_RETOUR) || ""; }catch(e){ return ""; } }
+function allerRetour(){
+  const r = retourEnAttente();
+  if(!r || !session || !session.jeton || !(session.expire > Date.now()) || !retourValable(r)) return false;
+  try{ sessionStorage.removeItem(CLE_RETOUR); }catch(e){}
+  location.replace(r.split("#")[0] + "#acces=" + encodeURIComponent(session.jeton));
+  return true;
 }
 function champ(id, libelle, type, valeur, completer){
   return `<label for="${id}">${libelle}</label><input id="${id}" type="${type}" value="${echap(valeur || "")}" autocomplete="${completer}" autocapitalize="none" spellcheck="false">`;
@@ -1702,7 +1733,8 @@ async function ecranInscription(impose){
 document.getElementById("activer-double").addEventListener("click", ()=> ecranInscription(false));
 
 function ecranConnexion(message, identifiant){
-  ecranPorte({titre:"Connexion", texte: message || "Saisissez votre identifiant (vos initiales) et le mot de passe reçu par courriel.",
+  const outil = (()=>{ const r = retourEnAttente(); try{ return r ? new URL(r).host.split(".")[0].split("-")[0].toUpperCase() : ""; }catch(e){ return ""; } })();
+  ecranPorte({titre:"Connexion", texte: message || ("Saisissez votre identifiant (vos initiales) et le mot de passe reçu par courriel." + (outil ? " Vous serez ensuite ramené dans " + outil + "." : "")),
     champs: champ("p-id","Identifiant","text", identifiant, "username") + champ("p-mdp","Mot de passe","password","", "current-password"),
     bouton:"Se connecter", lien:"Mot de passe oublié", surLien: ()=> ecranOubli(document.getElementById("p-id").value),
     valider: async ()=>{
