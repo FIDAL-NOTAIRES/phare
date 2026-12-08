@@ -216,6 +216,11 @@ footer p{margin:0}
 .porte textarea{width:100%;min-height:70px;padding:10px 13px;font:inherit;font-size:14px;color:var(--texte);background:rgba(255,255,255,.07);border:1px solid var(--bord);border-radius:6px;outline:none;margin-bottom:10px;resize:vertical}
 #urgences{position:fixed;right:16px;bottom:16px;z-index:55;width:min(380px,calc(100% - 32px));background:var(--ardoise);border:1px solid var(--jaune);border-radius:10px;padding:14px 16px;box-shadow:0 18px 40px rgba(0,0,0,.5);font-size:13px}
 #urgences[hidden]{display:none}
+/* lot 10 : fenêtre d'avertissement avant la fin de l'accès ; courriel préparé de la demande d'urgence */
+#avis-fin{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:80;width:min(440px,calc(100% - 32px));background:var(--ardoise);border:2px solid var(--jaune);border-radius:10px;padding:14px 18px;box-shadow:0 18px 40px rgba(0,0,0,.45);color:var(--texte)}
+#avis-fin b{color:var(--jaune);font-size:16px}#avis-fin p{margin:6px 0 10px;color:var(--gris)}
+#avis-fin button{font:inherit;padding:6px 14px;border-radius:5px;border:0;background:var(--jaune);color:#1B2A3A;font-weight:600;cursor:pointer}
+.courriel-urgence{margin:4px 0 6px}.courriel-urgence a{display:inline-block;text-decoration:none}.courriel-adresse{font-size:13px;color:var(--gris);overflow-wrap:anywhere}
 #urgences h4{margin:0 0 8px;font-size:13px;color:var(--jaune);font-weight:600}
 #urgences .u{border-top:1px solid var(--bord);padding:8px 0 4px}
 #urgences .u p{margin:2px 0 6px;color:var(--gris)}
@@ -1601,7 +1606,30 @@ async function carnet(action, corps){
   if(!r.ok){ const e = new Error(d.erreur || ("Erreur " + r.status)); e.code = r.status; e.donnees = d; throw e; }   /* 08/12/2026 : d.ferme, d.urgence, d.poste */
   return d;
 }
+/* lot 10 (arbitrage de JFD du 08/12/2026, vocal) : une fenêtre prévient 15, 10 puis 5 minutes avant la fin de l'accès
+   (19 h, ou la fin d'un accès d'urgence) ; à l'heure dite, l'écran de fermeture s'affiche. Rien pour qui n'a pas de fin. */
+var plageFin = 0, plageUrgence = false, plageVus = new Set();
+function poserPlage(p){
+  const fin = p && p.fin ? Number(p.fin) : 0;
+  if(fin !== plageFin) plageVus = new Set();
+  plageFin = fin; plageUrgence = !!(p && p.urgence);
+}
+function avisFin(mn){
+  let z = document.getElementById("avis-fin");
+  if(!z){ z = document.createElement("div"); z.id = "avis-fin"; z.setAttribute("role", "alertdialog"); z.setAttribute("aria-live", "assertive"); document.body.appendChild(z); }
+  z.innerHTML = "<b>" + (plageUrgence ? "Votre accès d’urgence se termine dans " : "L’étude ferme dans ") + mn + " minute" + (mn > 1 ? "s" : "") + ".</b>"
+    + "<p>Enregistrez votre travail : à l’heure dite, les outils se fermeront d’eux-mêmes.</p><button type=\"button\">J’ai compris</button>";
+  z.hidden = false; z.querySelector("button").onclick = ()=>{ z.hidden = true; };
+}
+setInterval(()=>{
+  if(!plageFin || !session) return;
+  const reste = plageFin - Date.now();
+  if(reste <= 0){ plageFin = 0; const z = document.getElementById("avis-fin"); if(z) z.hidden = true; relireDroits(); return; }
+  const mn = Math.ceil(reste / 60000), seuil = [15, 10, 5].filter(x => mn <= x).pop();
+  if(seuil && !plageVus.has(seuil)){ [15, 10, 5].forEach(x => { if(x >= seuil) plageVus.add(x); }); avisFin(mn); }
+}, 20000);
 function retenirSession(d){
+  if(d && "plage" in d) poserPlage(d.plage);   /* lot 10 */
   session = { jeton: d.jeton || (session && session.jeton), expire: d.expire || (session && session.expire),
               personne: d.personne || (session && session.personne) || {}, contact: d.contact || (session && session.contact) || "" };
   droits = d.acces || {}; droitsLe = Date.now();
@@ -1637,9 +1665,11 @@ function retourValable(u){
     return RETOURS_AUTORISES.includes(a.host) || OUTILS.some(o => { try{ return o.url && new URL(o.url).host === a.host; }catch(e){ return false; } });
   }catch(e){ return false; }
 }
+var demandeUrgence = false;   /* lot 10 : un outil fermé envoie ici avec « ?urgence=1 » pour demander l'accès d'urgence */
 (function lireRetour(){
   let r = null;
-  try{ r = new URLSearchParams(location.search).get("retour"); }catch(e){}
+  try{ const q = new URLSearchParams(location.search); r = q.get("retour"); demandeUrgence = q.get("urgence") === "1";
+       if(demandeUrgence && !r) history.replaceState(null, "", location.pathname + location.hash); }catch(e){}
   if(!r) return;
   if(retourValable(r)){ try{ sessionStorage.setItem(CLE_RETOUR, r); }catch(e){} }
   try{ history.replaceState(null, "", location.pathname + location.hash); }catch(e){}
@@ -1775,12 +1805,25 @@ function ecranOubli(identifiant){
    « Le week-end est à vous… », un message propre à chaque jour férié) ; le bouton « Demander un accès d'urgence » ouvre une
    heure d'office la première fois de la semaine (jour ouvré), sinon la demande attend l'accord de JFD.
    ================================================================== */
+/* lot 10 (arbitrage de JFD du 08/12/2026, vocal) : une demande qui attend l'accord ouvre chez la personne un COURRIEL DÉJÀ RÉDIGÉ
+   à l'adresse de JFD, qu'elle envoie elle-même (l'étude n'a pas d'envoi automatique de courriels) */
+var dernierMotif = "";
+function courrielUrgence(u){
+  const objet = "Demande d’accès d’urgence" + (u.personne ? " — " + u.personne : "");
+  const corps = "Bonjour,\n\nJe demande un accès d’urgence aux outils de l’étude, aujourd’hui " + new Date().toLocaleString("fr-FR", {weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}) + ".\n\n"
+    + "Motif : " + (dernierMotif || "…") + "\n\nVous pouvez l’accorder dans PLATEFORME (encadré « Demandes d’accès d’urgence », en bas à droite).\n\n" + (u.personne || "");
+  return courrielVers(u.contact, objet, corps);
+}
 function ecranFermeture(d, identifiant, mdp){
   const f = d.ferme || {}, u = d.urgence;
   if(u && (u.attente || u.indisponible)){
+    const lien = u.attente && u.contact ? courrielUrgence(u) : "";
     ecranPorte({fermee: true, titre: f.titre || "L’étude est fermée.", texte: u.message,
+      champs: lien ? '<p class="courriel-urgence"><a class="action" id="p-courriel" href="' + echap(lien) + '">Écrire le courriel à Jean-François Dumetz</a></p>'
+        + '<p class="courriel-adresse">Si votre messagerie ne s’ouvre pas : ' + echap(u.contact) + '</p>' : "",
       bouton: u.attente ? "Me connecter (après l’accord)" : "", lien: "Retour à la connexion", surLien: ()=> ecranConnexion("", identifiant),
       valider: async ()=>{ await connecter(identifiant, mdp); }});
+    if(lien && u.nouvelle !== false){ try{ location.href = lien; }catch(e){} }   /* la messagerie s'ouvre d'elle-même ; sinon, le lien */
     return;
   }
   ecranPorte({fermee: true, titre: f.titre || "L’étude est fermée.", texte: f.texte || "",
@@ -1789,7 +1832,7 @@ function ecranFermeture(d, identifiant, mdp){
 }
 function ecranUrgence(identifiant, mdp){
   const connu = !!(identifiant && mdp);
-  ecranPorte({titre: "Accès d’urgence", texte: "La première demande de la semaine, un jour ouvré, ouvre une heure d’accès tout de suite. Les suivantes, et celles du week-end ou d’un jour férié, sont transmises à Jean-François Dumetz.",
+  ecranPorte({titre: "Accès d’urgence", texte: "La première demande de la semaine, un jour ouvré, ouvre une heure d’accès tout de suite. Les suivantes, et celles du week-end ou d’un jour férié, sont transmises à Jean-François Dumetz, avec un courriel préparé que vous lui enverrez ; son accord vaut jusqu’à minuit.",
     champs: (connu ? "" : champ("p-id", "Identifiant", "text", identifiant, "username") + champ("p-mdp", "Mot de passe", "password", "", "current-password")) +
       '<label for="p-motif">Motif de l’urgence</label><textarea id="p-motif" maxlength="300" placeholder="Signature demain matin, pièce attendue par le client…"></textarea>',
     bouton: "Envoyer la demande", lien: "Retour", surLien: ()=> ecranConnexion("", identifiant),
@@ -1797,6 +1840,7 @@ function ecranUrgence(identifiant, mdp){
       const id = connu ? identifiant : document.getElementById("p-id").value.trim(), m = connu ? mdp : document.getElementById("p-mdp").value;
       const motif = document.getElementById("p-motif").value.trim();
       if(!motif){ const e = new Error("Indiquez en quelques mots le motif de l’urgence."); e.code = 400; throw e; }
+      dernierMotif = motif;   /* lot 10 : repris dans le courriel préparé */
       await connecter(id, m, "", {motif});
     }});
   const z = document.getElementById(connu ? "p-motif" : (identifiant ? "p-mdp" : "p-id")); if(z) z.focus();
@@ -1807,14 +1851,14 @@ function poserUrgences(liste){
   if(!Array.isArray(liste) || !liste.length){ z.hidden = true; z.innerHTML = ""; return; }
   z.innerHTML = "<h4>Demande" + (liste.length > 1 ? "s" : "") + " d’accès d’urgence</h4>" + liste.map(u =>
     `<div class="u" data-id="${u.id}"><b>${echap(u.personne)}</b> — ${echap(new Date(u.le).toLocaleString("fr-FR", {weekday: "long", hour: "2-digit", minute: "2-digit"}))}<p>${echap(u.motif || "sans motif")}</p>` +
-    `<button type="button" class="oui" data-d="accorder">Accorder une heure</button><button type="button" data-d="refuser">Refuser</button></div>`).join("");
+    `<button type="button" class="oui" data-d="accorder">Accorder pour la journée</button><button type="button" data-d="refuser">Refuser</button></div>`).join("");
   z.hidden = false;
 }
 document.getElementById("urgences").addEventListener("click", async e=>{
   const b = e.target.closest("button[data-d]"); if(!b || !session) return;
   const bloc = b.closest(".u"); bloc.querySelectorAll("button").forEach(x => x.disabled = true);
   try{ await carnet("p_urgence_decider", {jeton: session.jeton, id: Number(bloc.dataset.id), decision: b.dataset.d});
-       bloc.textContent = b.dataset.d === "accorder" ? "Accès accordé pour une heure." : "Demande refusée."; setTimeout(()=> relireDroits(), 2500); }
+       bloc.textContent = b.dataset.d === "accorder" ? "Accès accordé jusqu’à minuit." : "Demande refusée."; setTimeout(()=> relireDroits(), 2500); }
   catch(err){ bloc.querySelectorAll("button").forEach(x => x.disabled = false); const p = bloc.querySelector("p"); if(p) p.textContent = err.message; }
 });
 
@@ -1881,6 +1925,7 @@ function ouvrirSession(){
     droits = JSON.parse(localStorage.getItem(CLE_DROITS) || "{}") || {};
     droitsLe = Number(localStorage.getItem(CLE_DROITS_LE)) || 0;
   }catch(e){ session = null; droits = {}; droitsLe = 0; }
+  if(demandeUrgence){ demandeUrgence = false; oublierSession(); ecranUrgence("", ""); return; }   /* lot 10 : venu d'un outil fermé */
   if(!session || !session.jeton || !(session.expire > Date.now())){ oublierSession(); ecranConnexion(); return; }
   relireDroits();
 }
