@@ -367,7 +367,7 @@ body.mode-admin .bandeau-admin{display:block}
     </div>
     <div class="champ">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 L21 21"/></svg>
-      <input id="q" type="search" autocomplete="off" placeholder="Chercher un besoin…" aria-label="Chercher un outil" aria-describedby="compte">
+      <input id="q" type="search" name="recherche-outils" autocomplete="off" readonly placeholder="Chercher un besoin…" aria-label="Chercher un outil" aria-describedby="compte">
       <p class="aide">Mots métier acceptés : millièmes, mainlevée, droits de mutation, charpente…</p>
     </div>
   </div>
@@ -406,8 +406,8 @@ body.mode-admin .bandeau-admin{display:block}
   <div class="boite">
     <h3 id="boite-titre">Code d’administrateur</h3>
     <p id="boite-texte">Saisissez le code pour gérer ce qui est visible.</p>
-    <input id="code1" type="password" autocomplete="off" placeholder="Code">
-    <input id="code2" type="password" autocomplete="off" placeholder="Répétez le code" hidden>
+    <input id="code1" type="password" autocomplete="new-password" placeholder="Code">
+    <input id="code2" type="password" autocomplete="new-password" placeholder="Répétez le code" hidden>
     <p class="erreur" id="boite-erreur"></p>
     <div class="boutons">
       <button class="action" id="boite-annuler">Annuler</button>
@@ -1141,6 +1141,10 @@ function cacher(){
 
 /* ---------------- recherche ---------------- */
 const saisie = document.getElementById("q");
+/* 10/12/2026 : Chrome prenait la recherche pour l'« identifiant » du champ de code caché et y collait « JFD ».
+   Champ en lecture seule tant qu'on n'y est pas : le gestionnaire de mots de passe ne remplit pas un champ en lecture seule. */
+["focus","pointerdown"].forEach(t=> saisie.addEventListener(t, ()=> saisie.removeAttribute("readonly")));
+saisie.addEventListener("blur", ()=> saisie.setAttribute("readonly", ""));
 const vide   = document.getElementById("vide");
 const compte = document.getElementById("compte");
 
