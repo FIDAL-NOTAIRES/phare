@@ -1666,7 +1666,8 @@ function entrer(){
    ================================================================== */
 const CLE_RETOUR = "phare-retour";
 const RETOURS_AUTORISES = ["vitis-pi.vercel.app", "commente.vercel.app", "assistant-ebon-phi.vercel.app", "suivi-pi-orcin.vercel.app",
-  "connexion-omega.vercel.app", "argosadmin-two.vercel.app"];
+  "connexion-omega.vercel.app", "argosadmin-two.vercel.app",
+  "nosco-wheat.vercel.app"];   /* 11/12/2026 : NOSCO (connaissance du client) */
 function retourValable(u){
   try{ const a = new URL(u);
     if(a.protocol !== "https:" || a.username || a.password) return false;
